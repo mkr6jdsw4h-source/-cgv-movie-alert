@@ -1,28 +1,145 @@
 
-
 import os
+import json
 import urllib.request
-import urllib.parse
+from pathlib import Path
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-message = (
-    "🎬 CGV 영화 감시 설정 확인\n\n"
-    "영화: 듄: 파트 3\n"
-    "극장: CGV 용산아이파크몰\n"
-    "상영관: IMAX\n"
-    "감시 시작일: 2027-01-08\n\n"
-    "공식 예매 페이지:\n"
-    "https://cgv.co.kr/cnm/movieBook/cinema"
-)
+BASE = "https://cgv.co.kr/api/v1/booking"
+SITE = "0013"
+START_DATE = "20270108"
+STATE_FILE = Path("state.json")
 
-url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0",
+    "Accept": "application/json",
+    "Referer": "https://cgv.co.kr/cnm/movieBook/cinema",
+}
 
-data = urllib.parse.urlencode({
-    "chat_id": CHAT_ID,
-    "text": message
-}).encode()
+def get_json(url):
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode("utf-8"))
 
-request = urllib.request.Request(url, data=data)
-urllib.request.urlopen(request, timeout=15)
+def send_message(message):
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+    data = json.dumps({
+        "chat_id": CHAT_ID,
+        "text": message
+    }).encode()
+    req = urllib.request.Request(
+        url, data=data,
+        headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        r.read()
+
+def session_key(s):
+    return "|".join(str(s.get(k, "")) for k in [
+        "siteNo", "scnYmd", "scnsNo", "scnsrtTm", "movNo"
+    ])
+
+def main():
+    if STATE_FILE.exists():
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    else:
+        state = {"initialized": False, "known": [], "notified": []}
+
+    dates_url = (
+        f"{BASE}/searchSiteScnscYmdListBySite"
+        f"?coCd=A420&siteNo={SITE}"
+    )
+    dates_data = get_json(dates_url)
+
+    if dates_data.get("statusCode") != 0:
+        raise RuntimeError("CGV 날짜 조회 실패")
+
+    sessions_found = {}
+
+    for row in dates_data.get("data") or []:
+        date = row["scnYmd"]
+
+        if date < START_DATE:
+            continue
+
+        url = (
+            f"{BASE}/searchMovScnInfo"
+            f"?coCd=A420&siteNo={SITE}"
+            f"&scnYmd={date}&rtctlScopCd=08"
+        )
+        result = get_json(url)
+
+        if result.get("statusCode") != 0:
+            raise RuntimeError(f"CGV 회차 조회 실패: {date}")
+
+        for s in result.get("data") or []:
+            movie = " ".join([
+                str(s.get("movNm", "")),
+                str(s.get("engProdNm", "")),
+                str(s.get("expoProdNm", ""))
+            ])
+            screen = str(s.get("scnsNm", ""))
+
+            if "듄" not in movie and "Dune" not in movie:
+                continue
+            if "IMAX" not in screen.upper():
+                continue
+
+            key = session_key(s)
+            sessions_found[key] = s
+
+    known = set(state["known"])
+    notified = set(state["notified"])
+
+    if not state["initialized"]:
+        known.update(sessions_found)
+        notified.update(
+            key for key, s in sessions_found.items()
+            if int(s.get("frSeatCnt") or 0) > 0
+        )
+        state["initialized"] = True
+        print("기존 회차 기준선 저장 완료")
+    else:
+        for key, s in sessions_found.items():
+            seats = int(s.get("frSeatCnt") or 0)
+
+            if key not in notified and seats > 0:
+                date = str(s.get("scnYmd", ""))
+                time = str(s.get("scnsrtTm", ""))
+                date_text = (
+                    f"{date[:4]}.{date[4:6]}.{date[6:8]}"
+                    if len(date) == 8 else date
+                )
+                time_text = (
+                    f"{time[:2]}:{time[2:4]}"
+                    if len(time) == 4 else time
+                )
+
+                send_message(
+                    "🎬 듄 3 IMAX 예매 회차 감지!\n"
+                    "극장: CGV 용산아이파크몰\n"
+                    f"상영관: {s.get('scnsNm', '')}\n"
+                    f"날짜: {date_text}\n"
+                    f"시간: {time_text}\n"
+                    f"잔여 좌석: {seats}\n"
+                    "CGV에서 예매 가능 여부를 확인해 주세요."
+                )
+                notified.add(key)
+
+            known.add(key)
+
+    state["known"] = sorted(known)
+    state["notified"] = sorted(notified)
+    STATE_FILE.write_text(
+        json.dumps(state, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+
+    print(f"조회 완료: {len(sessions_found)}개 IMAX 회차")
+
+if __name__ == "__main__":
+    main()
+
+

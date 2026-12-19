@@ -2,8 +2,7 @@
 name: CGV Movie Alert
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
+
   workflow_dispatch:
 
 jobs:

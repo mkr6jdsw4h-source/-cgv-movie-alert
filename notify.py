@@ -1,7 +1,7 @@
-
 import os
 import json
 import urllib.request
+import urllib.error
 from pathlib import Path
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -9,19 +9,34 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 BASE = "https://cgv.co.kr/api/v1/booking"
 SITE = "0013"
-START_DATE = "20271219"
+START_DATE = "20261219"  # 20271219 -> 20261219로 수정
 STATE_FILE = Path("state.json")
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0",
-    "Accept": "application/json",
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Origin": "https://cgv.co.kr",
     "Referer": "https://cgv.co.kr/cnm/movieBook/cinema",
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
 }
 
 def get_json(url):
     req = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=15) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:300]
+        print(f"요청 실패: {e.code} {e.reason} | URL: {url}")
+        print(f"응답 내용: {body}")
+        raise
 
 def send_message(message):
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
@@ -54,7 +69,7 @@ def main():
     dates_data = get_json(dates_url)
 
     if dates_data.get("statusCode") != 0:
-        raise RuntimeError("CGV 날짜 조회 실패")
+        raise RuntimeError(f"CGV 날짜 조회 실패: {dates_data}")
 
     sessions_found = {}
 
@@ -124,7 +139,7 @@ def main():
                     f"날짜: {date_text}\n"
                     f"시간: {time_text}\n"
                     f"잔여 좌석: {seats}\n"
-                    "CGV에서 예매 가능 여부를 확인해 주세요."
+                    "https://cgv.co.kr/cnm/movieBook/cinema"
                 )
                 notified.add(key)
 
@@ -141,5 +156,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-

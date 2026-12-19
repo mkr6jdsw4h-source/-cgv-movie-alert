@@ -9,7 +9,7 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 BASE = "https://cgv.co.kr/api/v1/booking"
 SITE = "0013"
-START_DATE = "20270108"
+START_DATE = "20271219"
 STATE_FILE = Path("state.json")
 
 HEADERS = {
